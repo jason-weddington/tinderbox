@@ -1,6 +1,6 @@
 # tinderbox
 
-A macOS-first starter kit for Rust + Tauri 2 + Svelte 5 desktop apps, built so an AI coding agent can work in the project from the first minute: a small working example feature, strict deterministic quality gates, and a `CLAUDE.md` that explains how the project works.
+A macOS-first starter kit for Rust + Tauri 2 + Svelte 5 desktop apps, built so an AI coding agent can work in the project from the first minute: a small working example feature, strict deterministic quality gates, and `AGENTS.md` (with a `CLAUDE.md` pointer) explaining how the project works.
 
 The Rust core and the frontend are portable; signing, install and the platform notes assume a Mac.
 
@@ -32,9 +32,9 @@ cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-machete car
 
 - A Cargo workspace with a logic-only core crate (every effect behind a trait), a Tauri 2 adapter in its own workspace, and a Svelte 5 + TypeScript frontend that reaches Tauri through a single bridge file with a browser mock.
 - One small example feature that exercises every seam, easy to delete.
-- `scripts/gate.sh`, the single definition of the quality gate: formatting, clippy with a strict lint table, tests with coverage floors, mutation testing, dependency audits, accessibility checks and architecture checks. Git hooks and CI call the same script.
+- `scripts/gate.sh`, the single definition of the quality gate (`pre-commit`, `merge`, `full`, `release`): formatting, clippy with a strict lint table, staged-index commit checks, tests with coverage floors, mutation testing, dependency audits, accessibility checks and architecture checks. Git hooks and CI call the same script.
 - Conventional-commit releases with cocogitto.
-- `CLAUDE.md` and design docs written for agents.
+- `AGENTS.md`, `CLAUDE.md`, `docs/friction-log.md`, and design docs written for agents.
 
 `docs/design.md` is the full spec.
 

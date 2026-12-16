@@ -1,59 +1,66 @@
 # Quality gates
 
-The rule: **start strict, relax only on evidence.** Every check starts at its strictest setting, and a relaxation needs a recorded reason next to it. Quality is enforced by deterministic checks that run on every commit, because an agent (or a person) that writes code fast needs a verdict that does not depend on anyone's attention. This file says what each gate catches and what it costs; `scripts/gate.sh` is the definition.
+The rule: **start strict, relax only on evidence.** Every check starts at its strictest setting, and a relaxation needs a recorded reason next to it. Quality is enforced by deterministic checks so fast iteration does not depend on anyone's attention. This file says what each gate catches and what it costs; `scripts/gate.sh` is the definition.
 
 ## One gate, every surface
 
-`scripts/gate.sh <mode>` is the only definition of the gate. lefthook calls it for the git hooks (`pre-commit`, `pre-push`), and CI or an agent harness calls `gate.sh full`. Because every surface runs the same script, an agent driven by commit hooks and one driven by a gate command are held to exactly the same bar, and the hooks cannot drift from CI. Steps run in order and stop at the first failure, naming the step.
+`scripts/gate.sh <mode>` is the only definition of the gate. `lefthook.yml` runs `pre-commit` on every commit (with no `pre-push` hook, so branch pushes stay fast), branch and agent workflows run `merge` before landing, CI runs `full`, and `release.sh` runs `release`. Because every surface calls the same script, hooks, branches, and CI cannot drift. Steps run in order and stop at the first failure, naming the step. Any mode accepts `--plan` to list its steps without running them.
 
-- `pre-commit`: the per-commit checks, fast enough to run on every commit.
-- `pre-push`: pre-commit plus the slow ones (coverage, doctests, mutation testing on the change, audits, e2e).
-- `full`: everything, never skipped, for CI and agent harnesses; mutation testing covers the whole core.
+- `pre-commit`: fast per-commit checks run against a snapshot of the staged git index (formatting, manifest sorting, typos, staged secret scan, architecture rules, clippy, frontend typecheck, eslint, and frontend unit tests).
+- `merge`: the branch/PR landing gate — static checks, conditional checker selftests (when checker inputs change), plain uninstrumented Rust tests, clean Rust line coverage floor, doctests, unused-dependency and licence audits, and frontend unit tests.
+- `pre-push`: kept as a manual mode matching `full` with a docs-only skip; no git hook runs it.
+- `full`: everything except mutation testing, never skipped — adds timezone/locale and ambient-state test reruns, `pnpm audit`, Playwright e2e with axe accessibility checks, frontend coverage floor, and `vite build`.
+- `release`: `full` plus mutation testing over the whole core with zero survivors (`release.sh` runs it).
 
 ### Hooks check, never fix
 
-Every step is a checker; none rewrites a file. When `fmt` fails, run `cargo fmt --all` yourself and commit again. A fixer hook (`--fix`, a formatter in write mode, `end-of-file-fixer`) mutates files and exits non-zero on its first run. A person or a retrying agent absorbs that. An agent that commits once does not: the hook rewrites its finished work after the commit step, the commit fails or lands half-formatted, and the unit of work is lost or corrupted. A checker fails the same way every time and leaves the tree alone, so the failure is a clean retry trigger. Never use `--no-verify`.
+Every step is a checker; none rewrites a file. When `fmt` fails, run `cargo fmt --all` yourself and commit again. A fixer hook (`--fix`, a formatter in write mode) mutates files and exits non-zero on its first run, which breaks single-shot commits and leaves work half-formatted. A checker fails cleanly and leaves the tree alone. Never use `--no-verify`.
+
+### Pre-commit checks the staged index, not the working tree
+
+`gate.sh pre-commit` materialises the staged git index into a private temporary checkout (handling both initial commits on an unborn `HEAD` and normal commits) and runs the checks there while reusing this checkout's own `target/` directories. Unstaged edits on disk can never mask a broken staged commit.
 
 ### Docs-only changes skip the heavy steps
 
-A change that touches only `docs/**` and top-level `*.md` skips clippy, tests, coverage and the rest; `scripts/docs-only.sh` decides. It fails safe: any other path, an unreadable diff or an unknown base re-enables everything. The cheap checkers (fmt, typos, gitleaks) always run. The point is that documentation edits stay cheap enough to go straight to main without anyone being tempted to skip the gate.
+A change that touches only `docs/**` and top-level `*.md` skips clippy, tests, coverage and the rest in `pre-commit` and manual `pre-push`; `scripts/docs-only.sh` decides. It fails safe: any other path, an unreadable diff or an unknown base re-enables everything. The cheap checkers (`fmt`, `cargo-sort`, `typos`, `gitleaks`) always run. `merge`, `full`, and `release` never skip steps.
 
 ## The gate table
 
-| Step | What it catches | Cost |
-|---|---|---|
-| `cargo fmt --check`, `cargo sort --check` | Style and manifest drift that turns diffs into noise | Seconds |
-| `typos` | Misspelled identifiers and docs, which become permanent API | Seconds |
-| `gitleaks` | Secrets committed once and public forever; the commit hook scans staged changes, push and full scan the tree | Seconds |
-| `check-architecture.sh` | Violations of the layering rules (Tauri or async in the core, logic in the adapter, `@tauri-apps` imported outside `bridge.ts`, `#[allow]`) | Seconds |
-| `selftest-checks.sh` | A custom check that has silently stopped checking | Seconds |
-| `clippy` (both workspaces, `-D warnings`, `--locked`) | Bug classes the compiler accepts, plus the lint table below; `--locked` keeps the lockfile honest | Tens of seconds |
-| Core tests via `cargo llvm-cov nextest --no-report` | Behaviour regressions, in an instrumented build shared with coverage | Minutes cold, seconds warm |
-| Core tests under `TZ=Pacific/Chatham LANG=de_DE.UTF-8` | Hidden dependence on the machine's time zone or locale | One more test run |
-| Frontend: `pnpm install --frozen-lockfile`, `svelte-check --fail-on-warnings`, `eslint --max-warnings 0`, unit tests | Type errors and warnings in templates, lint debt, a lockfile that disagrees with `package.json` | Tens of seconds |
-| Rust line coverage floor (pre-push) | Code that no test executes | A test run in the warm tree |
-| Doctests (pre-push) | Documentation examples that no longer compile; nextest does not run doctests | Seconds to a minute |
-| `cargo mutants` over the core, zero survivors (release only) | Tests that pass without checking anything on the logic they cover | Longest step |
-| `cargo machete`, `cargo deny check`, `pnpm audit --prod` | Unused dependencies, licences, advisories, unexpected registries, vulnerable frontend packages | Seconds |
-| Playwright e2e with axe, frontend coverage floor, `vite build` | UI regressions against the mock, accessibility violations, untested frontend code, a bundle that does not build | Minutes |
+| Step | What it catches | Modes |
+| --- | --- | --- |
+| `cargo fmt --check`, `cargo sort --grouped --check` (both workspaces) | Style and manifest drift that turns diffs into noise | all |
+| `typos` | Misspelled identifiers and docs, which become permanent API | all |
+| `gitleaks` | Secrets committed once and public forever (`--staged` on commit, `dir .` otherwise) | all |
+| `check-architecture.sh` | Violations of layering rules (Tauri or async in core, logic in adapter, `@tauri-apps` outside `bridge.ts`, `#[allow]`) | all (non-docs) |
+| `selftest-checks.sh` | A custom check that silently stopped catching violations | `merge` (when checker inputs change), `pre-push`, `full`, `release` |
+| `clippy` (both workspaces, `-D warnings`, `--locked`) | Bug classes the compiler accepts, plus the strict lint table | all (non-docs) |
+| Frontend static + unit: `pnpm install --frozen-lockfile`, `svelte-check`, `eslint`, Playwright unit tests | Type errors, lint debt, broken pure-TS logic | all (non-docs) |
+| `cargo nextest run` (uninstrumented) | Fast Rust regression check before coverage instrumentation | `merge` |
+| `cargo llvm-cov clean --workspace` + instrumented `nextest` | Fresh line coverage without stale test-binary double counting | `merge`, `pre-push`, `full`, `release` |
+| Timezone/locale rerun (`TZ=Pacific/Chatham LANG=de_DE.UTF-8`) | Hidden dependence on the host's time zone or decimal separator | `pre-push`, `full`, `release` |
+| Ambient-state isolation rerun (nonexistent `HOME` / `XDG_CONFIG_HOME`, `GIT_CONFIG_NOSYSTEM=1`) | Tests that silently depend on machine-local config or dotfiles | `pre-push`, `full`, `release` |
+| Doctests (`cargo test --doc --workspace --locked`) | Documentation examples that no longer compile (`nextest` skips doctests) | `merge`, `pre-push`, `full`, `release` |
+| `cargo machete`, `cargo deny check` (both workspaces, Linux + macOS targets) | Unused dependencies, licences, advisories, duplicate crate versions | `merge`, `pre-push`, `full`, `release` |
+| `pnpm audit --prod`, Playwright e2e + axe, frontend coverage floor, `vite build` | Vulnerable frontend packages, UI/accessibility regressions, untested UI code, broken bundle | `pre-push`, `full`, `release` |
+| `cargo mutants` over the core, zero survivors (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`) | Tests that execute lines without asserting behaviour | `release` |
 
 ### Why these are worth their cost
 
-**Mutation testing** is the one gate whose cost deserves care. Coverage proves a line ran, not that anything asserted on it; a mutant (a flipped comparison, a deleted statement) that survives proves the tests would pass with the logic broken. Zero survivors is the only bar that does not erode: any tolerated number invites the next one. It is slow, and under concurrent dispatch mutants plus e2e can exhaust a host's memory, so it runs only in `gate.sh release`, which `release.sh` calls before cutting a version: features iterate on branches and merge to main without it, and the survivors are fixed in one pass before each release. Mutation copies of the tree go under `target/` rather than the system temp directory, so concurrent gates cannot fill a small tmpfs, and run few jobs in parallel.
+**Fast commits and merges, thorough nightlies and releases.** Heavy gates on every commit or `git push` slow iteration without catching more bugs than running them at the right boundary. `pre-commit` validates the staged index in seconds; `merge` proves tests, Rust coverage, doctests, and dependency audits before landing a branch; `full` adds timezone/locale, ambient-state, and browser e2e coverage in CI; `release` runs mutation testing once per version.
 
-**The time-zone and locale rerun** runs the whole core suite a second time under an unusual zone (a 45-minute offset with its own DST rules) and a decimal-comma locale. Code that formats or parses dates, numbers or sorted strings works on the author's machine and fails on a user's; the rerun catches it on the author's machine. The cost is one more test run, paid only because the suite is fast.
+**Clean workspace before measuring coverage.** `cargo llvm-cov` clears old `.profraw` files, but stale instrumented test binaries left in a reused checkout can cause coverage maps to double-count lines and drop coverage below the floor even when every test passes. Running `cargo llvm-cov clean --workspace` first rebuilds only workspace crates (keeping dependencies cached) and lets `full` share one instrumented build across standard, timezone/locale, and ambient-state runs before checking `cargo llvm-cov report` once.
 
-**One shared instrumented build tree.** Plain `cargo nextest run` and `cargo llvm-cov nextest` use different target directories, so the dependency graph and every test binary compile twice, and cargo's build lock serialises anything sharing a tree. Pre-commit therefore runs `cargo llvm-cov nextest --no-report` (build instrumented, run every test, write no report), and pre-push's coverage step reruns the tests in that same tree with `--fail-under-lines`, and doctests run with `CARGO_TARGET_DIR=target/llvm-cov-target`. Measured on a cold tree this took the combined gate down about a quarter and halved the disk used. Two traps are worth recording. Coverage must rerun the tests rather than call `cargo llvm-cov report`: the merged profile data survives the raw data being deleted, so a report-only step can pass a push on the coverage of an older commit, silently. And the instrumented build locks its own directory while clippy locks `target/`, so the two run in parallel instead of fighting over one lock (an agent that backgrounded its gate to avoid that contention lost its work when its turn ended).
+**One-shot build hygiene (`CARGO_INCREMENTAL=0` and lean mutants).** Gate runs are one-shot, so incremental compilation artifacts only bloat `target/`. For `release` mutation testing, disabling debuginfo (`CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`) prevents large `.rcgu.o` buildup on macOS, and `.cargo/mutants.toml` sets `minimum_test_timeout = 60` so fast test suites do not time out on busy hosts.
 
-**Coverage floors only ratchet up.** The floor starts at the measured value (at least 98 for Rust) and is raised whenever coverage climbs, never lowered. A floor that can move down is a suggestion. The frontend floor works the same way, measured from the Playwright runs with the mock excluded so the mock cannot inflate it.
+**Coverage floors only ratchet up.** The floor starts at the measured value (at least 98 for Rust) and is raised whenever coverage climbs, never lowered. A floor that can move down is a suggestion. The frontend floor works the same way, measured from Playwright runs with the mock excluded so the mock cannot inflate it.
 
-**`#[expect(lint, reason = "...")]` instead of `#[allow]`.** `clippy::allow_attributes` and `allow_attributes_without_reason` are denied, so every exception carries a written reason, and an exception that stops being needed fails the build instead of lingering. `check-architecture.sh` also bans a bare `#[allow]` anywhere, including generated-code corners.
+**`#[expect(lint, reason = "...")]` instead of `#[allow]`.** `clippy::allow_attributes` and `allow_attributes_without_reason` are denied, so every exception carries a written reason, and an exception that stops being needed fails the build instead of lingering. `check-architecture.sh` also bans a bare `#[allow]` anywhere.
 
-**The self-test proves custom checks fail.** A custom check that greps for a violation is only as good as its pattern, and a broken pattern passes everything. `scripts/selftest-checks.sh` plants one violation of each rule in a scratch copy and asserts the check exits non-zero. Every new `check-*.sh` gets a selftest case in the same commit. Run checks as scripts (`bash ./scripts/check-x.sh`), not by typing their inner commands, because `grep` in an interactive shell and `grep` in a script can be different programs with different regex dialects: use POSIX classes (`[[:blank:]]`) in anything a script executes.
+**The self-test proves custom checks fail.** A custom check that greps for a violation is only as good as its pattern. `scripts/selftest-checks.sh` plants one violation of each rule in a scratch copy and asserts the check exits non-zero. Every new `check-*.sh` gets a selftest case in the same commit. In `merge`, selftests run only when checker scripts or policy files changed; `full` and `release` always run them.
 
-**Nextest hard timeouts.** `.config/nextest.toml` sets `slow-timeout = { period = "30s", terminate-after = 4 }`, so a hung test is killed after two minutes instead of stalling the gate indefinitely. It matters most with fake clocks, which turn a would-be hang into a hot loop.
+**Nextest hard timeouts and macOS spawn caps.** `.config/nextest.toml` sets `slow-timeout = { period = "30s", terminate-after = 4 }` so a hung test is killed after two minutes, and caps `spawn_heavy` tests to 4 threads on macOS to prevent subprocess starvation on high-core machines.
 
-**Frozen lockfiles everywhere.** `--locked` for cargo and `--frozen-lockfile` for pnpm mean the gate builds exactly what is committed. `cargo deny` runs for each cargo workspace, because it does not look upward for a policy and the app's workspace has its own lockfile.
+**Frozen lockfiles and dual-target audits.** `--locked` for cargo and `--frozen-lockfile` for pnpm ensure the gate builds exactly what is committed. `deny.toml` sets `targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]` so both macOS and Linux dependency graphs are audited from either host.
 
 ## The lint table
 
@@ -71,8 +78,8 @@ The core runs the strictest table we know, as `[workspace.lints]` in the root `C
 - **`shadow_unrelated`.** A shadowed name that means something else is a bug waiting for an edit.
 - **`missing_assert_message`.** A failing assertion says what was being checked.
 - **`tests_outside_test_module`.** Tests live where the test attributes and lint relaxations apply.
-- **`clippy.toml` `disallowed-methods`** bans `std::process::exit` (skips destructors and the lifecycle handlers) and `std::env::set_var` / `remove_var` (unsound with threads).
+- **`clippy.toml` `disallowed-methods`** bans `std::process::exit` (skips destructors and lifecycle handlers) and `std::env::set_var` / `remove_var` (unsound with threads).
 
 ## Relaxing a gate
 
-Start strict and keep the setting there. Relax a gate only when you have evidence that it is wrong for this code: a measured false-positive rate, a lint that fires on generated code you cannot change, a check that costs more than the defects it has caught. Then relax the narrowest thing (one lint on one item, not the table; one file in a mutants exclusion, not the step), and write the reason next to the setting where the next reader will see it: the `reason = "..."` on the `#[expect]`, a comment above the line in `deny.toml`, `gate.sh` or `lefthook.yml`, the measured number beside a coverage floor. A relaxation with no recorded reason gets reverted. Never relax a gate to get a single commit through; fix the cause, or record why the gate is wrong.
+Start strict and keep the setting there. Relax a gate only when you have evidence that it is wrong for this code: a measured false-positive rate, a lint that fires on generated code you cannot change, or a check that costs more than the defects it has caught. Then relax the narrowest thing (one lint on one item, not the table; one file in a mutants exclusion, not the step), and write the reason next to the setting where the next reader will see it: the `reason = "..."` on the `#[expect]`, a comment above the line in `deny.toml`, `gate.sh` or `lefthook.yml`, or the measured number beside a coverage floor. A relaxation with no recorded reason gets reverted. Never relax a gate to get a single commit through; fix the cause, or record why the gate is wrong.

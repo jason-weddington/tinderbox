@@ -1,5 +1,8 @@
-# Mutation testing (scripts/gate.sh): zero surviving mutants is the bar for
-# the whole core. A mutant that survives is a behaviour no test pins.
+# Mutation testing (scripts/gate.sh release): zero surviving mutants is the bar
+# for the whole core. A mutant that survives is a behaviour no test pins.
 examine_globs = ["crates/emberly-core/src/**/*.rs"]
 test_tool = "nextest"
 timeout_multiplier = 3.0
+# Avoid spurious timeouts on busy hosts when the baseline test suite finishes
+# in milliseconds.
+minimum_test_timeout = 60

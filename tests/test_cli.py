@@ -157,6 +157,7 @@ def test_setup_runs_each_step_in_order(
         ("git", f"commit -m chore: scaffold from tinderbox {__version__}", resolved),
     ]
     out = capsys.readouterr().out
+    assert "scripts/gate.sh merge" in out
     assert "scripts/gate.sh full" in out
     assert NO_SETUP_NOTE not in out
 

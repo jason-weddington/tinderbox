@@ -1,6 +1,6 @@
 # tinderbox design
 
-tinderbox scaffolds a Rust + Tauri 2 + Svelte 5 desktop app that an AI coding agent can work in from the first minute: a working example feature, the strictest deterministic quality gates we know how to run, and a `CLAUDE.md` that tells the agent how the project works. It is macOS-first (signing, install and the platform notes assume a Mac); the Rust core and the frontend are portable.
+tinderbox scaffolds a Rust + Tauri 2 + Svelte 5 desktop app that an AI coding agent can work in from the first minute: a working example feature, the strictest deterministic quality gates we know how to run, and `AGENTS.md` (with a `CLAUDE.md` pointer) that tells the agent how the project works. It is macOS-first (signing, install and the platform notes assume a Mac); the Rust core and the frontend are portable.
 
 ```sh
 uvx --from git+https://github.com/jason-weddington/tinderbox@v0.1.0 tinderbox photo-sorter
@@ -58,15 +58,16 @@ apps/desktop/                 its OWN cargo workspace (own Cargo.lock): Tauri's 
   src-tauri/                  thin adapter: one #[tauri::command] per contract entry, forwarding to the core
   src/                        Svelte 5 + Vite + TypeScript; src/lib/bridge.ts is the only file that imports @tauri-apps
   tests/unit, tests/e2e       Playwright: unit (pure TS) and e2e (the app against the mock bridge)
-scripts/gate.sh               the ONE definition of the quality gate (modes: pre-commit, pre-push, full)
+scripts/gate.sh               the ONE definition of the quality gate (modes: pre-commit, merge, pre-push, full, release)
 scripts/check-*.sh            custom checks, each proven by scripts/selftest-checks.sh
 scripts/install.sh            release build, verify signature, install to /Applications
-lefthook.yml                  calls gate.sh, nothing else
+lefthook.yml                  calls gate.sh pre-commit and cog verify (no heavy pre-push hook)
 release.sh, cog.toml          conventional-commit releases; the version is synced across every manifest
 docs/design.md                the app's spec and bridge contract (command names, JSON shapes)
 docs/quality-gates.md         what each gate catches and why it exists
+docs/friction-log.md          process friction log for build or gate hiccups
 docs/tauri-design-notes.md    lessons from shipping Tauri 2 apps on macOS
-CLAUDE.md, README.md
+AGENTS.md, CLAUDE.md, README.md
 ```
 
 ### The example feature
@@ -84,23 +85,25 @@ The template ships one small feature that exercises every seam, so an agent can 
 
 ## Quality gates
 
-`scripts/gate.sh <mode>` is the single definition. lefthook calls it (`pre-commit`, `pre-push`), and an agent harness or CI calls `gate.sh full`, so hooks and agents cannot drift. `gate.sh release` is `full` plus mutation testing over the whole core; the template's `release.sh` runs it before `cog bump`, so mutants run once per release rather than on every push. Hooks check and never fix. A docs-only change (`docs/**`, top-level `*.md`) skips the heavy steps, failing safe: any other file re-enables them.
+`scripts/gate.sh <mode>` is the single definition. lefthook calls `pre-commit` (which materialises the staged index into a temporary checkout so unstaged edits cannot hide broken commits) with no heavy `pre-push` hook; branch and agent workflows call `merge`; CI calls `full`; `release.sh` calls `release` (which adds mutation testing over the whole core with debuginfo disabled to avoid `.rcgu.o` buildup on macOS). `pre-push` stays available as a manual mode. Any mode accepts `--plan` to list its steps. Hooks check and never fix. A docs-only change (`docs/**`, top-level `*.md`) skips the heavy steps in `pre-commit` and manual `pre-push`, failing safe: any other file re-enables them.
 
-| Step | pre-commit | pre-push | full | release |
-|---|---|---|---|---|
+| Step | pre-commit | merge | full | release |
+| --- | --- | --- | --- | --- |
 | `cargo fmt --check` and `cargo sort --grouped --check` (both workspaces), `typos`, `gitleaks` | yes | yes | yes | yes |
-| check-architecture, selftest-checks | yes | yes | yes | yes |
+| `check-architecture.sh` | yes | yes | yes | yes |
+| `selftest-checks.sh` | | if checker inputs changed | yes | yes |
 | `cargo clippy --all-targets --all-features --locked -D warnings` (both workspaces) | yes | yes | yes | yes |
-| core tests: `cargo llvm-cov nextest --no-report` (one shared instrumented build) | yes | yes | yes | yes |
-| core tests again under `TZ=Pacific/Chatham LANG=de_DE.UTF-8` | yes | yes | yes | yes |
 | frontend: `pnpm install --frozen-lockfile`, `svelte-check --fail-on-warnings`, `eslint --max-warnings 0`, unit tests | yes | yes | yes | yes |
+| plain Rust tests (`cargo nextest run --workspace --all-features --locked`) | | yes | | |
+| `cargo llvm-cov clean --workspace` + instrumented core tests (`nextest --no-report`) | | | yes | yes |
+| core tests under `TZ=Pacific/Chatham LANG=de_DE.UTF-8` and ambient-state isolation | | | yes | yes |
 | Rust line coverage floor (starts at the measured value, at least 98) | | yes | yes | yes |
 | doctests | | yes | yes | yes |
 | `cargo mutants` over the whole core, zero survivors | | | | yes |
-| `cargo machete`, `cargo deny check` (both workspaces), `pnpm audit --prod` | | yes | yes | yes |
-| Playwright e2e with axe accessibility checks, frontend coverage floor, `vite build` | | yes | yes | yes |
+| `cargo machete`, `cargo deny check` (both workspaces, macOS + Linux targets) | | yes | yes | yes |
+| `pnpm audit --prod`, Playwright e2e with axe, frontend coverage floor, `vite build` | | | yes | yes |
 
-Coverage floors only ratchet up; they are literals at the top of `gate.sh`. The frontend floor is whole-number line coverage of `src/` (unit and e2e merged, the mock excluded). `.config/nextest.toml` sets a hard timeout (`slow-timeout = { period = "30s", terminate-after = 4 }`); `.cargo/mutants.toml` names the files mutation testing examines (the whole core). `selftest-checks.sh` also proves the eslint Tauri-import ban and the docs-only skip.
+Coverage floors only ratchet up; they are literals at the top of `gate.sh`. The frontend floor is whole-number line coverage of `src/` (unit and e2e merged, the mock excluded). `.config/nextest.toml` sets a hard timeout (`slow-timeout = { period = "30s", terminate-after = 4 }`) and caps macOS `spawn_heavy` tests to 4 threads; `.cargo/mutants.toml` names the files mutation testing examines (the whole core) with `minimum_test_timeout = 60`; `.cargo/config.toml` enables `git-fetch-with-cli = true`. `selftest-checks.sh` also proves the eslint Tauri-import ban and the docs-only skip.
 
 ### Lints
 

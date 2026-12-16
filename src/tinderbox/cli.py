@@ -284,8 +284,9 @@ def _scaffold(args: argparse.Namespace) -> None:
     _write("out", f"  cd {dest}")
     if args.no_setup:
         _write("out", "  git init -b main && (cd apps/desktop && pnpm install) && lefthook install")
+    _write("out", "  scripts/gate.sh merge       # the branch/PR quality gate")
     _write("out", "  scripts/gate.sh full        # the whole quality gate")
-    _write("out", "  claude                      # CLAUDE.md tells the agent how the project works")
+    _write("out", "  # AGENTS.md (and CLAUDE.md) tell coding agents how the project works")
 
 
 def main(argv: list[str] | None = None) -> int:

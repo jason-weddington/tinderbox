@@ -1,0 +1,4 @@
+# Use the system git CLI for git dependencies so SSH keys and agent forwarding
+# work consistently across local shells and headless automation.
+[net]
+git-fetch-with-cli = true

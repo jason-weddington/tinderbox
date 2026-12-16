@@ -3,3 +3,14 @@
 # it rather than let an unattended mutation run grow it without bound.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# Cap concurrency for subprocess-heavy tests on macOS so process creation does
+# not starve under high core counts. Tag tests with `spawn_heavy` in their name
+# or module path to opt in.
+[test-groups.spawn-heavy]
+max-threads = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'test(spawn_heavy)'
+test-group = 'spawn-heavy'

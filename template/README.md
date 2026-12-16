@@ -33,8 +33,9 @@ cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec playwright instal
 ```sh
 cd apps/desktop && pnpm tauri dev    # the app, with hot reload
 cd apps/desktop && pnpm dev          # the frontend alone in a browser, against the mock backend
-bash scripts/gate.sh pre-commit      # the checks every commit runs
-bash scripts/gate.sh full            # every check except mutation testing, including coverage and e2e
+bash scripts/gate.sh pre-commit      # fast checks every commit runs on the staged index
+bash scripts/gate.sh merge           # branch/PR gate: static checks, tests, Rust coverage, audits
+bash scripts/gate.sh full            # everything except mutation testing, including coverage and e2e
 bash scripts/gate.sh release         # full plus mutation testing; release.sh runs it
 ```
 
@@ -59,4 +60,5 @@ Derives the next version from the conventional-commit history, sets it in every 
 - `docs/design.md`: the app's spec and the bridge contract between the webview and Rust.
 - `docs/quality-gates.md`: what each gate catches and why it exists.
 - `docs/tauri-design-notes.md`: patterns for Tauri 2 apps on macOS.
-- `CLAUDE.md`: how an AI coding agent should work in this repository.
+- `docs/friction-log.md`: process friction log for build or gate issues.
+- `AGENTS.md` (and `CLAUDE.md`): how an AI coding agent should work in this repository.
