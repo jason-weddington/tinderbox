@@ -101,6 +101,7 @@ The template ships one small feature that exercises every seam, so an agent can 
 | doctests | | yes | yes | yes |
 | `cargo mutants` over the whole core, zero survivors | | | | yes |
 | `cargo machete`, `cargo deny check` (both workspaces, macOS + Linux targets) | | yes | yes | yes |
+| Playwright e2e with axe (uninstrumented), `vite build` | | yes | | |
 | `pnpm audit --prod`, Playwright e2e with axe, frontend coverage floor, `vite build` | | | yes | yes |
 
 Coverage floors only ratchet up; they are literals at the top of `gate.sh`. The frontend floor is whole-number line coverage of `src/` (unit and e2e merged, the mock excluded). `.config/nextest.toml` sets a hard timeout (`slow-timeout = { period = "30s", terminate-after = 4 }`) and caps macOS `spawn_heavy` tests to 4 threads; `.cargo/mutants.toml` names the files mutation testing examines (the whole core) with `minimum_test_timeout = 60`; `.cargo/config.toml` enables `git-fetch-with-cli = true`. `selftest-checks.sh` also proves the eslint Tauri-import ban and the docs-only skip.

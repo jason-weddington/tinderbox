@@ -5,7 +5,7 @@
 # is kept as a manual mode; no git hook runs it.
 #
 #   scripts/gate.sh pre-commit   fast per-commit checks on the staged index (docs-only skips heavy steps)
-#   scripts/gate.sh merge        branch/PR gate: pre-commit checks + plain tests, Rust coverage, doctests, audits
+#   scripts/gate.sh merge        branch/PR gate: pre-commit checks + plain tests, Rust coverage, doctests, audits, e2e, build
 #   scripts/gate.sh pre-push     manual pre-push check (same bar as full, with docs-only skip)
 #   scripts/gate.sh full         everything except mutation testing, never skipped
 #   scripts/gate.sh release      full plus mutation testing over the whole core (release.sh runs it)
@@ -90,7 +90,7 @@ if [ "$mode" = pre-commit ] && ! $plan && [ -z "${_GATE_STAGED_CHECKOUT:-}" ]; t
   # without sharing build artifacts across separate checkouts.
   if [ -z "${CARGO_TARGET_DIR:-}" ]; then
     export CARGO_TARGET_DIR="$outer_repo/target"
-    export _GATE_APP_TARGET_DIR="$outer_repo/apps/desktop/src-tauri/target"
+    export _GATE_APP_TARGET_DIR="$outer_repo/apps/desktop/target"
   fi
   unset CARGO_BUILD_TARGET_DIR
   bash scripts/gate.sh pre-commit
@@ -239,6 +239,11 @@ if [ "$mode" = merge ]; then
   step machete cargo machete
   step deny cargo deny check
   step deny-app in_app cargo deny check
+  # The browser suite (unit + e2e with axe) and the production bundle, without
+  # coverage instrumentation: UI regressions must not land unseen.
+  step browsers in_app pnpm exec playwright install chromium
+  step e2e in_app pnpm exec playwright test
+  step vite-build in_app pnpm build
   finish
 fi
 

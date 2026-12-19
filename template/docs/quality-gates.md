@@ -7,7 +7,7 @@ The rule: **start strict, relax only on evidence.** Every check starts at its st
 `scripts/gate.sh <mode>` is the only definition of the gate. `lefthook.yml` runs `pre-commit` on every commit (with no `pre-push` hook, so branch pushes stay fast), branch and agent workflows run `merge` before landing, CI runs `full`, and `release.sh` runs `release`. Because every surface calls the same script, hooks, branches, and CI cannot drift. Steps run in order and stop at the first failure, naming the step. Any mode accepts `--plan` to list its steps without running them.
 
 - `pre-commit`: fast per-commit checks run against a snapshot of the staged git index (formatting, manifest sorting, typos, staged secret scan, architecture rules, clippy, frontend typecheck, eslint, and frontend unit tests).
-- `merge`: the branch/PR landing gate — static checks, conditional checker selftests (when checker inputs change), plain uninstrumented Rust tests, clean Rust line coverage floor, doctests, unused-dependency and licence audits, and frontend unit tests.
+- `merge`: the branch/PR landing gate — static checks, conditional checker selftests (when checker inputs change), plain uninstrumented Rust tests, clean Rust line coverage floor, doctests, unused-dependency and licence audits, frontend unit tests, uninstrumented Playwright e2e with axe, and `vite build`.
 - `pre-push`: kept as a manual mode matching `full` with a docs-only skip; no git hook runs it.
 - `full`: everything except mutation testing, never skipped — adds timezone/locale and ambient-state test reruns, `pnpm audit`, Playwright e2e with axe accessibility checks, frontend coverage floor, and `vite build`.
 - `release`: `full` plus mutation testing over the whole core with zero survivors (`release.sh` runs it).
@@ -41,12 +41,13 @@ A change that touches only `docs/**` and top-level `*.md` skips clippy, tests, c
 | Ambient-state isolation rerun (nonexistent `HOME` / `XDG_CONFIG_HOME`, `GIT_CONFIG_NOSYSTEM=1`) | Tests that silently depend on machine-local config or dotfiles | `pre-push`, `full`, `release` |
 | Doctests (`cargo test --doc --workspace --locked`) | Documentation examples that no longer compile (`nextest` skips doctests) | `merge`, `pre-push`, `full`, `release` |
 | `cargo machete`, `cargo deny check` (both workspaces, Linux + macOS targets) | Unused dependencies, licences, advisories, duplicate crate versions | `merge`, `pre-push`, `full`, `release` |
-| `pnpm audit --prod`, Playwright e2e + axe, frontend coverage floor, `vite build` | Vulnerable frontend packages, UI/accessibility regressions, untested UI code, broken bundle | `pre-push`, `full`, `release` |
+| Playwright e2e + axe (uninstrumented), `vite build` | UI/accessibility regressions and a broken bundle before a branch lands | `merge` |
+| `pnpm audit --prod`, Playwright e2e + axe with the frontend coverage floor, `vite build` | Vulnerable frontend packages, UI/accessibility regressions, untested UI code, broken bundle | `pre-push`, `full`, `release` |
 | `cargo mutants` over the core, zero survivors (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`) | Tests that execute lines without asserting behaviour | `release` |
 
 ### Why these are worth their cost
 
-**Fast commits and merges, thorough nightlies and releases.** Heavy gates on every commit or `git push` slow iteration without catching more bugs than running them at the right boundary. `pre-commit` validates the staged index in seconds; `merge` proves tests, Rust coverage, doctests, and dependency audits before landing a branch; `full` adds timezone/locale, ambient-state, and browser e2e coverage in CI; `release` runs mutation testing once per version.
+**Fast commits and merges, thorough nightlies and releases.** Heavy gates on every commit or `git push` slow iteration without catching more bugs than running them at the right boundary. `pre-commit` validates the staged index in seconds; `merge` proves tests, Rust coverage, doctests, dependency audits, browser e2e, and the production build before landing a branch; `full` adds timezone/locale, ambient-state, and frontend coverage in CI; `release` runs mutation testing once per version.
 
 **Clean workspace before measuring coverage.** `cargo llvm-cov` clears old `.profraw` files, but stale instrumented test binaries left in a reused checkout can cause coverage maps to double-count lines and drop coverage below the floor even when every test passes. Running `cargo llvm-cov clean --workspace` first rebuilds only workspace crates (keeping dependencies cached) and lets `full` share one instrumented build across standard, timezone/locale, and ambient-state runs before checking `cargo llvm-cov report` once.
 

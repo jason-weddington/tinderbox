@@ -13,7 +13,7 @@ macOS desktop app: Rust core, Tauri 2 shell, Svelte 5 frontend. `docs/design.md`
 
 ```sh
 bash scripts/gate.sh pre-commit      # fast per-commit hook on the staged index
-bash scripts/gate.sh merge           # branch/PR gate: static checks, tests, Rust coverage, doctests, audits
+bash scripts/gate.sh merge           # branch/PR gate: static checks, tests, Rust coverage, doctests, audits, e2e, build
 bash scripts/gate.sh full            # everything but mutants: tz/locale/ambient reruns, e2e coverage, build
 bash scripts/gate.sh release         # full plus mutation testing (release.sh runs it)
 cargo nextest run --workspace        # core tests while iterating

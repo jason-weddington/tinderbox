@@ -53,7 +53,7 @@ grep -q "dataset.bridge = 'mock'" "$ui/src/lib/bridge.ts" \
   || bad "bridge.ts no longer marks the mock with data-bridge=\"mock\""
 
 # 6. No #[allow(...)] anywhere: exceptions are #[expect(lint, reason = "...")].
-if hits=$(grep -rnE --include='*.rs' '#!?\[allow\(' crates "$app"); then
+if hits=$(grep -rnE --include='*.rs' --exclude-dir=target '#!?\[allow\(' crates "$app"); then
   bad "use #[expect(lint, reason = \"...\")], not #[allow]:"$'\n'"$hits"
 fi
 
